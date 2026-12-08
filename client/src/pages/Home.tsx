@@ -1910,13 +1910,13 @@ const waterMonitorCode = `// MONITORAMENTO DE AGUA
 // CONFIGURAÇÕES DO FIREBASE
 // ============================================================
 #define FIREBASE_URL    "https://comedouro-a8211-default-rtdb.firebaseio.com"
-#define FIREBASE_SECRET "COLOQUE_SUA_CHAVE_FIREBASE"
+#define FIREBASE_SECRET ""
 // ============================================================
 // IDENTIFICAÇÃO DO ESP32
 // ============================================================
 // ID NUMÉRICO cadastrado no site/Firebase
 // Exemplo: devices/5
-#define FIREBASE_DEVICE_ID "COLOQUE_O_ID_NUMERICO_DO_SITE"
+#define FIREBASE_DEVICE_ID ""
 // ID físico do ESP32
 #define DEVICE_ID "agua-001"
 // ============================================================
@@ -2066,45 +2066,77 @@ return temperature;
 // Depois podemos calibrar usando a leitura real
 // do seu sensor.
 //
+
 float readTDS(float temperature) {
-int raw =
-analogRead(TDS_PIN);
-float voltage =
-raw * (3.3 / 4095.0);
-// Compensação aproximada de temperatura
-float compensationCoefficient =
-1.0 +
-0.02 *
-(temperature - 25.0);
-float compensatedVoltage =
-voltage /
-compensationCoefficient;
-// Fórmula aproximada para TDS
-float tds =
-(133.42 *
-compensatedVoltage *
-compensatedVoltage *
-compensatedVoltage
--
-255.86 *
-compensatedVoltage *
-compensatedVoltage
-+
-857.39 *
-compensatedVoltage)
-* 0.5;
-if (tds < 0) {
-tds = 0;
+  const int amostras = 60;
+  int leituras[amostras];
+
+  // Descartar a primeira leitura
+  analogRead(TDS_PIN);
+  delay(5);
+
+  // Coletar 60 leituras
+  for (int i = 0; i < amostras; i++) {
+    leituras[i] = analogRead(TDS_PIN);
+    delay(5);
+  }
+
+  // Ordenar as leituras
+  for (int i = 0; i < amostras - 1; i++) {
+    for (int j = i + 1; j < amostras; j++) {
+      if (leituras[j] < leituras[i]) {
+        int temp = leituras[i];
+        leituras[i] = leituras[j];
+        leituras[j] = temp;
+      }
+    }
+  }
+
+  // Descartar os 12 menores e os 12 maiores
+  long soma = 0;
+
+  for (int i = 12; i < 48; i++) {
+    soma += leituras[i];
+  }
+
+  // Média das 36 leituras centrais
+  float raw = soma / 36.0;
+
+  float voltage = raw * (3.3 / 4095.0);
+
+  // Compensação de temperatura
+  float compensationCoefficient =
+      1.0 + 0.02 * (temperature - 25.0);
+
+  float compensatedVoltage =
+      voltage / compensationCoefficient;
+
+  // Fórmula original do TDS
+  float tds =
+      (133.42 * compensatedVoltage *
+       compensatedVoltage * compensatedVoltage
+       - 255.86 * compensatedVoltage *
+       compensatedVoltage
+       + 857.39 * compensatedVoltage) * 0.5;
+
+  if (tds < 0) {
+    tds = 0;
+  }
+
+  Serial.print("[TDS] RAW aparado: ");
+  Serial.print(raw, 1);
+
+  Serial.print(" | Voltage: ");
+  Serial.print(voltage, 3);
+
+  Serial.print(" V | TDS filtrado: ");
+  Serial.print(tds, 1);
+
+  Serial.println(" ppm");
+
+  return tds;
 }
-Serial.print("[TDS] RAW: ");
-Serial.print(raw);
-Serial.print(" | Voltage: ");
-Serial.print(voltage, 3);
-Serial.print(" V | TDS: ");
-Serial.print(tds, 1);
-Serial.println(" ppm");
-return tds;
-}
+
 // ============================================================
 // LEITURA DO pH
 // ============================================================
@@ -2114,27 +2146,46 @@ return tds;
 //
 // Os valores abaixo são apenas uma referência inicial.
 //
+
 float readPH() {
-const int amostras = 20;
-long soma = 0;
-for (int i = 0; i < amostras; i++) {
-soma += analogRead(PH_PIN);
-delay(10);
+  const int amostras = 20;
+  long soma = 0;
+
+  for (int i = 0; i < amostras; i++) {
+    soma += analogRead(PH_PIN);
+    delay(10);
+  }
+
+  float raw = soma / (float)amostras;
+  float voltage = raw * (3.3 / 4095.0);
+
+  // Conversão original do sensor
+  float ph = 7.0 + ((2.50 - voltage) / 0.18);
+
+  // AJUSTE DE CALIBRAÇÃO DO pH
+  // Leitura anterior: aproximadamente 7.95
+  // Valor desejado: aproximadamente 6.50
+  const float PH_OFFSET = -1.45;
+
+  ph += PH_OFFSET;
+
+  // Limites válidos da escala
+  if (ph < 0) ph = 0;
+  if (ph > 14) ph = 14;
+
+  Serial.print("[pH] RAW médio: ");
+  Serial.print(raw, 1);
+
+  Serial.print(" | Tensão: ");
+  Serial.print(voltage, 3);
+
+  Serial.print(" V | pH ajustado: ");
+  Serial.println(ph, 2);
+
+  return ph;
 }
-float raw = soma / (float)amostras;
-float voltage = raw * (3.3 / 4095.0);
-// Fórmula provisória: ainda precisa de calibração
-float ph = 7.0 + ((2.50 - voltage) / 0.18);
-if (ph < 0) ph = 0;
-if (ph > 14) ph = 14;
-Serial.print("[pH] RAW médio: ");
-Serial.print(raw, 1);
-Serial.print(" | Tensão: ");
-Serial.print(voltage, 3);
-Serial.print(" V | pH: ");
-Serial.println(ph, 2);
-return ph;
-}
+
+
 // ============================================================
 // LEITURA DA TURBIDEZ
 // ============================================================
@@ -2221,32 +2272,32 @@ long long timestamp =
 // JSON
 // ----------------------------------------------------------
 String json = "{";
-json += "\\"type\\":\\"";
+json += "\"type\":\"";
 json += DEVICE_TYPE;
-json += "\\",";
-json += "\\"deviceId\\":\\"";
+json += "\",";
+json += "\"deviceId\":\"";
 json += DEVICE_ID;
-json += "\\",";
-json += "\\"temperature\\":";
+json += "\",";
+json += "\"temperature\":";
 json += String(temperature, 2);
 json += ",";
-json += "\\"conductivity\\":";
+json += "\"conductivity\":";
 json += String(tds, 1);
 json += ",";
-json += "\\"tds\\":";
+json += "\"tds\":";
 json += String(tds, 1);
 json += ",";
-json += "\\"ph\\":";
+json += "\"ph\":";
 json += String(ph, 2);
 json += ",";
-json += "\\"turbidity\\":";
+json += "\"turbidity\":";
 json += String(turbidity, 1);
 json += ",";
-json += "\\"lastSeen\\":";
+json += "\"lastSeen\":";
 json += String(timestamp);
 json += ",";
-json += "\\"status\\":\\"online\\",";
-json += "\\"wifi\\":";
+json += "\"status\":\"online\",";
+json += "\"wifi\":";
 json += String(WiFi.RSSI());
 json += "}";
 Serial.println();
@@ -2285,12 +2336,12 @@ Serial.println(
 if (timestamp > 100000) {
 String historyId = String(timestamp) + "_" + String(millis());
 String historyJson = "{";
-historyJson += "\\"timestamp\\":" + String(timestamp) + ",";
-historyJson += "\\"temperature\\":" + String(temperature, 2) + ",";
-historyJson += "\\"conductivity\\":" + String(tds, 1) + ",";
-historyJson += "\\"tds\\":" + String(tds, 1) + ",";
-historyJson += "\\"ph\\":" + String(ph, 2) + ",";
-historyJson += "\\"turbidity\\":" + String(turbidity, 1);
+historyJson += "\"timestamp\":" + String(timestamp) + ",";
+historyJson += "\"temperature\":" + String(temperature, 2) + ",";
+historyJson += "\"conductivity\":" + String(tds, 1) + ",";
+historyJson += "\"tds\":" + String(tds, 1) + ",";
+historyJson += "\"ph\":" + String(ph, 2) + ",";
+historyJson += "\"turbidity\":" + String(turbidity, 1);
 historyJson += "}";
 
 bool historySaved = firebasePut(
@@ -2327,17 +2378,17 @@ time(nullptr);
 long long timestamp =
 (long long)now * 1000LL;
 String json = "{";
-json += "\\"type\\":\\"";
+json += "\"type\":\"";
 json += DEVICE_TYPE;
-json += "\\",";
-json += "\\"deviceId\\":\\"";
+json += "\",";
+json += "\"deviceId\":\"";
 json += DEVICE_ID;
-json += "\\",";
-json += "\\"status\\":\\"online\\",";
-json += "\\"lastSeen\\":";
+json += "\",";
+json += "\"status\":\"online\",";
+json += "\"lastSeen\":";
 json += String(timestamp);
 json += ",";
-json += "\\"wifi\\":";
+json += "\"wifi\":";
 json += String(WiFi.RSSI());
 json += "}";
 bool success =
@@ -2424,7 +2475,7 @@ bool syncTimeFromFirebaseDate() {
   http.end();
 
   if (code < 200 || code >= 300 || dateHeader.length() == 0) {
-    Serial.printf("[Hora] Data HTTPS indisponível. HTTP: %d\\n", code);
+    Serial.printf("[Hora] Data HTTPS indisponível. HTTP: %d\n", code);
     return false;
   }
 
@@ -2471,7 +2522,12 @@ bool syncTimeFromFirebaseDate() {
   parsedTime.tm_min = minute;
   parsedTime.tm_sec = second;
 
-  time_t utc = timegm(&parsedTime);
+ // Converte a data para timestamp UTC
+// usando mktime e compensando o fuso horário local (-3)
+setenv("TZ", "UTC0", 1);
+tzset();
+
+time_t utc = mktime(&parsedTime);
   if (utc < 100000) {
     Serial.println("[Hora] Data HTTPS resultou em timestamp inválido.");
     return false;
@@ -2563,6 +2619,7 @@ DEVICE_TYPE
 // ADC
 // ==========================================================
 analogReadResolution(12);
+analogSetPinAttenuation(TDS_PIN, ADC_11db);
 // ==========================================================
 // DS18B20
 // ==========================================================
@@ -4005,22 +4062,22 @@ function WaterMonitoringPage({
                   {parameterStatus(
                     !hasConductivity
                       ? "unknown"
-                      : conductivity > 2000
+                      : conductivity > 1000
                         ? "danger"
                         : conductivity < 100
                           ? "warning"
                           : "normal",
                     !hasConductivity
                       ? "Sem leitura válida"
-                      : conductivity > 2000
-                        ? "Acima de 2.000 µS/cm"
+                      : conductivity > 1000
+                        ? "Acima de 1.000 µS/cm"
                         : conductivity < 100
                           ? "Abaixo de 100 µS/cm"
                           : "Dentro da referência",
                   )}
                 </div>
                 <p style={{ margin: "8px 0 0", fontSize: 13 }}>
-                  Referência: 100–2.000 µS/cm. Faixa inicial de acompanhamento;
+                  Referência: 100–1.000 µS/cm. Faixa inicial de acompanhamento;
                   depende dos sais dissolvidos e das condições da água.
                 </p>
               </div>
